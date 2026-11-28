@@ -95,6 +95,7 @@
     let isFinished = false;
     let originalPassageText = "";
     let firstParaWordCount = 0;
+    let secondParaWordCount = 0;
 
     // எங்கிருந்தும் Copy-Paste செய்யக் கூடாது என்பதற்கான தடுப்பு
     if (box) {
@@ -117,7 +118,9 @@
     }
 
     function parseParagraphsAndWords() {
-      if (!passageEl) return { paragraphs: [], allWords: [], firstParaCount: 0 };
+      if (!passageEl) {
+        return { paragraphs: [], allWords: [], firstParaCount: 0, secondParaCount: 0 };
+      }
 
       const pTags = passageEl.querySelectorAll("p");
       let paragraphs = [];
@@ -135,9 +138,10 @@
 
       const paraWordLists = paragraphs.map((p) => p.split(/\s+/).filter(Boolean));
       const firstParaCount = paraWordLists.length > 0 ? paraWordLists[0].length : 0;
+      const secondParaCount = paraWordLists.length > 1 ? paraWordLists[1].length : 0;
       const allWords = paraWordLists.flat();
 
-      return { paragraphs, allWords, firstParaCount };
+      return { paragraphs, allWords, firstParaCount, secondParaCount };
     }
 
     // Paragraph Left-லிலும், Type Here Right-லிலும் வருமாறு Layout அமைத்தல்
@@ -148,6 +152,7 @@
         const parsed = parseParagraphsAndWords();
         originalPassageText = parsed.paragraphs.join("\n\n");
         firstParaWordCount = parsed.firstParaCount;
+        secondParaWordCount = parsed.secondParaCount;
       }
 
       let container = document.getElementById("typing-split-container");
@@ -340,9 +345,17 @@
       const parsed = parseParagraphsAndWords();
       const originalWords = parsed.allWords;
       const splitPoint = firstParaWordCount || parsed.firstParaCount;
+      const secondSplitPoint =
+        splitPoint + (secondParaWordCount || parsed.secondParaCount);
 
       const typedWords = box.value.trim().split(/\s+/).filter(Boolean);
       const totalStrokes = box.value.length;
+
+      // 1600 strokes-க்கு மேல் அடித்தால் மட்டுமே 3-வது பத்தியை missing எனக் கணக்கிட வேண்டும்
+      const includeThirdParaMissing = totalStrokes > 1600;
+      const effectiveEvalCount = includeThirdParaMissing
+        ? originalWords.length
+        : Math.min(originalWords.length, secondSplitPoint);
 
       const n = originalWords.length;
       const m = typedWords.length;
@@ -353,7 +366,7 @@
 
       const origStatus = Array.from({ length: n }, (_, idx) => ({
         word: originalWords[idx],
-        state: "missing",
+        state: idx < effectiveEvalCount ? "missing" : "excluded",
       }));
 
       const rightTypedSegments = [];
@@ -387,7 +400,9 @@
         if (getJoinedPairLength(originalWords, i, userWord) === 2) {
           halfMistakeCount += 1;
           origStatus[i] = { word: origWord, state: "joined" };
-          origStatus[i + 1] = { word: originalWords[i + 1], state: "joined" };
+          if (i + 1 < n) {
+            origStatus[i + 1] = { word: originalWords[i + 1], state: "joined" };
+          }
           pushRightSegment(
             `<span style="color: #b45309; background: #fef3c7; padding: 1px 4px; border-radius: 4px; font-weight: bold;">${userWord}</span>`,
             2
@@ -451,8 +466,12 @@
           j + 1 < m && typedWords[j + 1].toLowerCase() === origLower;
 
         if (nextOrigMatch && !nextTypedMatch) {
-          missingStrokes += origWord.length + 1;
-          origStatus[i] = { word: origWord, state: "missing" };
+          if (i < effectiveEvalCount) {
+            missingStrokes += origWord.length + 1;
+            origStatus[i] = { word: origWord, state: "missing" };
+          } else {
+            origStatus[i] = { word: origWord, state: "excluded" };
+          }
           matchedOrigForRight += 1;
           i++;
           continue;
@@ -472,8 +491,12 @@
         const sync = findCleanSync(originalWords, i, typedWords, j);
         if (sync && sync.nextI - i <= 5 && sync.nextJ - j <= 5) {
           for (let k = i; k < sync.nextI; k++) {
-            missingStrokes += originalWords[k].length + 1;
-            origStatus[k] = { word: originalWords[k], state: "missing" };
+            if (k < effectiveEvalCount) {
+              missingStrokes += originalWords[k].length + 1;
+              origStatus[k] = { word: originalWords[k], state: "missing" };
+            } else {
+              origStatus[k] = { word: originalWords[k], state: "excluded" };
+            }
             matchedOrigForRight += 1;
           }
           for (let k = j; k < sync.nextJ; k++) {
@@ -500,8 +523,12 @@
       }
 
       while (i < n) {
-        missingStrokes += originalWords[i].length + 1;
-        origStatus[i] = { word: originalWords[i], state: "missing" };
+        if (i < effectiveEvalCount) {
+          missingStrokes += originalWords[i].length + 1;
+          origStatus[i] = { word: originalWords[i], state: "missing" };
+        } else {
+          origStatus[i] = { word: originalWords[i], state: "excluded" };
+        }
         i++;
       }
 
@@ -531,8 +558,10 @@
           spanHtml = `<span style="color: #b45309; background: #fef3c7; padding: 1px 3px; border-radius: 3px; font-weight: bold;">${item.word}</span>`;
         } else if (item.state === "typo") {
           spanHtml = `<span style="color: #dc2626; background: #fee2e2; padding: 1px 3px; border-radius: 3px; font-weight: bold;">${item.word}</span>`;
-        } else {
+        } else if (item.state === "missing") {
           spanHtml = `<span style="color: #dc2626; text-decoration: underline; font-weight: bold;">${item.word}</span>`;
+        } else {
+          spanHtml = `<span style="color: #334155;">${item.word}</span>`;
         }
 
         leftHtmlParts.push(spanHtml);
